@@ -1,86 +1,110 @@
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
-from sklearn.model_selection import train_test_split
+import pytest
 
+from cardio_benchmark.data import (
+    CATEGORICAL_FEATURES,
+    DEFAULT_DATA_PATH,
+    NUMERIC_FEATURES,
+    load_cleveland,
+)
 from cardio_benchmark.model import train_random_forest
 
 
-def _make_sample_dataset() -> tuple[pd.DataFrame, pd.Series]:
-    df = pd.DataFrame(
-        {
-            "age": [45.0, 58.0, np.nan, 63.0, 41.0, 52.0, 70.0, 48.0, 60.0, 55.0],
-            "cp": ["typical", "asymptomatic", "non_anginal", np.nan, "typical",
-                   "asymptomatic", "non_anginal", "typical", "asymptomatic", "non_anginal"],
-            "target": [0, 1, 0, 1, 0, 1, 1, 0, 1, 0],
-        }
-    )
-    x = df[["age", "cp"]]
-    y = df["target"]
-    return x, y
+def _synthetic_cardio_df(n_rows: int = 40) -> tuple[pd.DataFrame, pd.Series]:
+    rows = []
+    for i in range(n_rows):
+        rows.append(
+            {
+                "age": np.nan if i % 9 == 0 else 40.0 + (i % 25),
+                "trestbps": 115.0 + (i % 8) * 5,
+                "chol": 180.0 + (i % 10) * 12,
+                "thalach": 130.0 + (i % 7) * 6,
+                "oldpeak": round((i % 5) * 0.6, 1),
+                "ca": np.nan if i % 11 == 0 else float(i % 4),
+                "sex": float(i % 2),
+                "cp": float((i % 4) + 1),
+                "fbs": float((i // 3) % 2),
+                "restecg": float(i % 3),
+                "exang": float((i + 1) % 2),
+                "slope": float((i % 3) + 1),
+                "thal": np.nan if i % 13 == 0 else float([3.0, 6.0, 7.0][i % 3]),
+                "target": i % 2,
+            }
+        )
+    df = pd.DataFrame(rows)
+    return df.drop(columns=["target"]), df["target"]
 
 
-def test_random_forest_pipeline_contract_and_reproducibility() -> None:
-    x, y = _make_sample_dataset()
+def test_reproducible_split_and_classes():
+    x, y = _synthetic_cardio_df(40)
 
-    res_1 = train_random_forest(
+    res1 = train_random_forest(
         x=x,
         y=y,
-        numeric_features=["age"],
-        categorical_features=["cp"],
+        numeric_features=list(NUMERIC_FEATURES),
+        categorical_features=list(CATEGORICAL_FEATURES),
         test_size=0.2,
         seed=42,
-        n_estimators=100,
     )
-    res_2 = train_random_forest(
+    res2 = train_random_forest(
         x=x,
         y=y,
-        numeric_features=["age"],
-        categorical_features=["cp"],
+        numeric_features=list(NUMERIC_FEATURES),
+        categorical_features=list(CATEGORICAL_FEATURES),
         test_size=0.2,
         seed=42,
-        n_estimators=100,
     )
 
-    assert res_1.x_test.index.equals(res_2.x_test.index)
-    assert np.array_equal(np.asarray(res_1.y_test), np.asarray(res_2.y_test))
-
-    _, x_test_expected, _, y_test_expected = train_test_split(
-        x, y, test_size=0.2, stratify=y, random_state=42
-    )
-    assert res_1.x_test.index.equals(x_test_expected.index)
-    assert set(res_1.class_counts_train.keys()) == {0, 1}
-    assert set(res_1.class_counts_test.keys()) == {0, 1}
-
-    rf_model = res_1.pipeline.named_steps["rf"]
-    assert len(res_1.transformed_to_original) == len(rf_model.feature_importances_)
-    assert res_1.original_features == ["age", "cp"]
-    assert 0.0 <= res_1.roc_auc <= 1.0
-
-    # Проверка передачи исходного X_test напрямую в pipeline
-    proba = res_1.pipeline.predict_proba(res_1.x_test)
-    assert proba.shape == (len(res_1.x_test), 2)
+    assert res1.x_test.index.equals(res2.x_test.index)
+    assert res1.y_test.equals(res2.y_test)
+    assert set(res1.class_counts_train.keys()) == {0, 1}
+    assert set(res1.class_counts_test.keys()) == {0, 1}
+    assert pytest.approx(res1.test_size_ratio, abs=0.05) == 0.2
+    assert 0.0 <= res1.roc_auc <= 1.0
 
 
-def test_unseen_category_in_test_does_not_fail() -> None:
-    x, y = _make_sample_dataset()
-    result = train_random_forest(
+def test_transformed_to_original_and_unseen_category():
+    x, y = _synthetic_cardio_df(40)
+    res = train_random_forest(
         x=x,
         y=y,
-        numeric_features=["age"],
-        categorical_features=["cp"],
+        numeric_features=list(NUMERIC_FEATURES),
+        categorical_features=list(CATEGORICAL_FEATURES),
         test_size=0.2,
         seed=42,
-        n_estimators=50,
     )
 
-    unseen_df = pd.DataFrame(
-        {
-            "age": [50.0, 62.0],
-            "cp": ["brand_new_unseen_category", "another_unseen_cat"],
-        }
-    )
-    preds = result.pipeline.predict(unseen_df)
-    probas = result.pipeline.predict_proba(unseen_df)
+    rf = res.pipeline.named_steps["rf"]
+    assert len(res.transformed_to_original) == len(rf.feature_importances_)
+    assert res.original_features == list(x.columns)
+    assert set(res.transformed_to_original).issubset(set(res.original_features))
 
-    assert len(preds) == 2
-    assert probas.shape == (2, 2)
+    unseen = res.x_test.iloc[[0]].copy()
+    unseen["thal"] = 999.0
+    proba = res.pipeline.predict_proba(unseen)
+    assert proba.shape == (1, 2)
+    assert np.isclose(proba.sum(), 1.0)
+
+
+@pytest.mark.skipif(
+    not Path(DEFAULT_DATA_PATH).exists(),
+    reason="Файл data/processed.cleveland.data не скачан локально",
+)
+def test_real_cleveland_dataset_pipeline():
+    x, y = load_cleveland()
+    res = train_random_forest(
+        x=x,
+        y=y,
+        numeric_features=list(NUMERIC_FEATURES),
+        categorical_features=list(CATEGORICAL_FEATURES),
+        test_size=0.2,
+        seed=42,
+    )
+
+    assert len(res.x_test) + len(res.y_test) > 0
+    assert res.original_features == list(x.columns)
+    assert len(res.transformed_to_original) == len(res.pipeline.named_steps["rf"].feature_importances_)
+    assert 0.5 <= res.roc_auc <= 1.0

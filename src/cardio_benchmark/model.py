@@ -20,7 +20,7 @@ class TrainingResult:
 
     pipeline: Pipeline
     x_test: pd.DataFrame
-    y_test: pd.Series | np.ndarray
+    y_test: pd.Series
     roc_auc: float
     original_features: list[str]
     transformed_to_original: list[str]
@@ -63,8 +63,8 @@ def _resolve_feature_names_out(
 def train_random_forest(
     x: pd.DataFrame,
     y: pd.Series | np.ndarray,
-    numeric_features: list[str] | None = None,
-    categorical_features: list[str] | None = None,
+    numeric_features: list[str] | tuple[str, ...] | None = None,
+    categorical_features: list[str] | tuple[str, ...] | None = None,
     test_size: float = 0.2,
     seed: int = 42,
     n_estimators: int = 100,
@@ -73,18 +73,30 @@ def train_random_forest(
     if not isinstance(x, pd.DataFrame):
         raise TypeError("X должен быть pandas.DataFrame")
 
-    y_series = pd.Series(y, index=x.index) if not isinstance(y, pd.Series) else y.loc[x.index]
+    y_series = (
+        pd.Series(y, index=x.index).copy()
+        if not isinstance(y, pd.Series)
+        else y.loc[x.index].copy()
+    )
 
     if numeric_features is None and categorical_features is None:
         num_cols = x.select_dtypes(include=["number", "bool"]).columns.tolist()
         cat_cols = [col for col in x.columns if col not in num_cols]
     else:
-        num_cols = list(numeric_features or [])
-        cat_cols = list(categorical_features or [])
+        num_cols = list(numeric_features) if numeric_features is not None else []
+        cat_cols = list(categorical_features) if categorical_features is not None else []
 
-    original_features = [col for col in x.columns if col in set(num_cols) | set(cat_cols)]
+    overlap = set(num_cols) & set(cat_cols)
+    if overlap:
+        raise ValueError(f"Признаки не могут быть одновременно числовыми и категориальными: {sorted(overlap)}")
+
+    selected_set = set(num_cols) | set(cat_cols)
+    original_features = [col for col in x.columns if col in selected_set]
     if not original_features:
         raise ValueError("Не указано ни одного исходного признака для обучения.")
+
+    num_cols = [col for col in original_features if col in set(num_cols)]
+    cat_cols = [col for col in original_features if col in set(cat_cols)]
 
     x_filtered = x[original_features].copy()
 
@@ -109,7 +121,7 @@ def train_random_forest(
         ]
     )
 
-    transformers = []
+    transformers: list[tuple[str, Any, list[str]]] = []
     if num_cols:
         transformers.append(("num", numeric_transformer, num_cols))
     if cat_cols:
@@ -156,8 +168,8 @@ def train_random_forest(
         )
 
     actual_test_ratio = float(len(x_test) / len(x_filtered))
-    class_counts_train = y_train.value_counts().to_dict()
-    class_counts_test = y_test.value_counts().to_dict()
+    class_counts_train = y_train.value_counts().sort_index().to_dict()
+    class_counts_test = y_test.value_counts().sort_index().to_dict()
 
     return TrainingResult(
         pipeline=pipeline,
