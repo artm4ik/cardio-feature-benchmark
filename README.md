@@ -1,45 +1,66 @@
 # cardio-feature-benchmark
 
-Воспроизводимый бенчмарк методов оценки важности признаков на кардиологических данных.
+Воспроизводимый бенчмарк методов оценки важности признаков на кардиологических данных. Streamlit показывает ROC-AUC, коэффициент Спирмена, таблицу и график двух рейтингов. CSV скачивается из сохранённого прогона.
 
-## Данные для прототипа
+## Данные
 
-Используем [Heart Disease, UCI](https://archive.ics.uci.edu/dataset/45/heart+disease), подвыборку Cleveland (`processed.cleveland.data`). Основной исследователь Cleveland — Robert Detrano, M.D., Ph.D. Ссылка для цитирования датасета: [10.24432/C52P](https://doi.org/10.24432/C52P).
+Используем [Heart Disease, UCI](https://archive.ics.uci.edu/dataset/45/heart+disease), подвыборку Cleveland (`processed.cleveland.data`). Основной исследователь Cleveland — Robert Detrano, M.D., Ph.D. Ссылка для цитирования датасета [10.24432/C52P](https://doi.org/10.24432/C52P).
 
-Файл содержит 303 наблюдения и 13 исходных признаков. В исходной метке `num` значение `0` оставляем как `0`, значения `1–4` объединяем в класс `1`. В `X` метка не попадает. В `ca` есть четыре пропуска, в `thal` — два. Загрузчик сохраняет строки с пропусками, а значения для заполнения рассчитывает пайплайн по обучающей выборке.
+Файл содержит 303 наблюдения и 13 исходных признаков. В исходной метке `num` значение `0` оставляем как `0`, значения 1–4 объединяем в класс `1`. В `ca` есть четыре пропуска, в `thal` — два. Загрузчик сохраняет строки с пропусками, а значения для заполнения рассчитывает пайплайн по обучающей выборке.
 
 | Тип для пайплайна | Колонки |
 | --- | --- |
 | Числовые | `age`, `trestbps`, `chol`, `thalach`, `oldpeak`, `ca` |
 | Категориальные | `sex`, `cp`, `fbs`, `restecg`, `exang`, `slope`, `thal` |
 
-`ca` — число крупных сосудов, окрашенных при флюороскопии (от 0 до 3 по словарю UCI). В прототипе используем его как числовой счётчик. Категориальные признаки тоже записаны числами в исходном CSV. При обучении передавайте оба списка колонок явно, чтобы пайплайн применил one-hot-кодирование к нужным столбцам.
+`ca` — число крупных сосудов, окрашенных при флюороскопии (от 0 до 3 по словарю UCI). В прототипе используем его как числовой счётчик. Исходный CSV исключён из Git. Его SHA-256 — `a74b7efa387bc9d108d7d0115d831fe9b414b29ae7124f331b622b4efa0427c8`.
 
-### Скачать и проверить на Windows
+## Установка и запуск
 
-Из корня репозитория в PowerShell, с Python 3.12:
+Из корня репозитория с Python 3.12:
+
+```bash
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+mkdir -p data
+curl -fL https://archive.ics.uci.edu/ml/machine-learning-databases/heart-disease/processed.cleveland.data -o data/processed.cleveland.data
+.venv/bin/python -m cardio_benchmark.data
+.venv/bin/python -m streamlit run app.py
+```
+
+PowerShell:
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install pandas pytest
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 New-Item -ItemType Directory -Force data | Out-Null
 curl.exe --fail --location --output data/processed.cleveland.data https://archive.ics.uci.edu/ml/machine-learning-databases/heart-disease/processed.cleveland.data
-Get-FileHash data/processed.cleveland.data -Algorithm SHA256
-$env:PYTHONPATH = 'src'
 .\.venv\Scripts\python.exe -m cardio_benchmark.data
-.\.venv\Scripts\python.exe -m pytest -q tests/test_data.py
+.\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-Ожидаемый SHA-256 исходного файла: `a74b7efa387bc9d108d7d0115d831fe9b414b29ae7124f331b622b4efa0427c8`. В сводке ожидаем `303` строки, `13` признаков, класс `0` — `164` строки, класс `1` — `139` строк. Команда модуля выводит количество пропусков в каждой колонке. Файл скачивается отдельно и исключён из Git.
+В сводке загрузчика ожидаются 303 строки, 13 признаков, 164 строки класса 0 и 139 строк класса 1.
 
-### Вход для обучения
+## Сценарий проверки
+
+1. Убедитесь, что в боковой панели указан Cleveland. Оставьте seed 42, отложенную долю 0.2 и 10 перестановок.
+2. Нажмите «Запустить сравнение». Проверьте ROC-AUC, Спирмена, таблицу из 13 строк и график с двумя методами.
+3. Скачайте CSV дважды. В обоих файлах должны быть одни и те же 26 строк в формате `method,feature,importance,rank`. Номер запуска на экране остаётся прежним.
+
+Автоматические тесты запускаются из корня репозитория тем же Python, которым установили зависимости.
+
+```bash
+python -m pip install pytest
+python -m pytest -q
+```
+
+## API общего прогона
 
 ```python
-from cardio_benchmark.data import CATEGORICAL_FEATURES, NUMERIC_FEATURES, load_cleveland
+from cardio_benchmark.benchmark import BenchmarkConfig, run_benchmark
 
-X, y = load_cleveland()
+result = run_benchmark(BenchmarkConfig(seed=42, test_size=0.2, n_repeats=10))
+result.rankings.to_csv("feature_rankings.csv", index=False)
 ```
 
-`load_cleveland()` возвращает `pandas.DataFrame` с исходными признаками и `pandas.Series` с бинарной целью. Сохраняет порядок строк и признаков из исходного файла. При необходимости передайте свой путь через `load_cleveland(path)`.
-
-Для `train_random_forest` передайте `X`, `y`, `numeric_features=list(NUMERIC_FEATURES)` и `categorical_features=list(CATEGORICAL_FEATURES)`. Оба метода важности используют один обученный пайплайн и возвращают `method`, `feature`, `importance`, `rank` по исходным признакам. В прототипе используем seed `42`, тестовую долю `0.2`, для Permutation Importance — метрику ROC-AUC и 10 перестановок.
+`BenchmarkConfig` также принимает `data_path`. `BenchmarkResult` содержит `rankings` (DataFrame), `roc_auc`, `spearman` и `config`. Оба метода используют один обученный пайплайн. Ранг 1 означает самую высокую важность, равные оценки получают среднее место. Если ранги хотя бы одного метода одинаковы, `spearman` возвращается как `None`.
