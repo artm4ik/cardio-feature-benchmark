@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from math import isfinite
 from typing import Any
 
 
@@ -46,6 +47,7 @@ def normalize_result(result: Mapping[str, Any]) -> BenchmarkView:
         raise ValueError("rankings должен быть списком строк рейтинга")
 
     rows: list[RankingRow] = []
+    seen: set[tuple[str, str]] = set()
     for index, raw in enumerate(raw_rankings, start=1):
         if not isinstance(raw, Mapping):
             raise ValueError(f"rankings[{index}] должен быть словарём")
@@ -55,6 +57,10 @@ def normalize_result(result: Mapping[str, Any]) -> BenchmarkView:
             raise ValueError(f"Неизвестный метод в rankings[{index}]: {method!r}")
         if not feature:
             raise ValueError(f"Пустое имя признака в rankings[{index}]")
+        key = (method, feature)
+        if key in seen:
+            raise ValueError(f"Повтор признака {feature!r} для метода {method}")
+        seen.add(key)
         rows.append(
             RankingRow(
                 method=method,
@@ -109,6 +115,9 @@ def _as_float(value: Any, name: str) -> float:
     if isinstance(value, bool):
         raise ValueError(f"{name} должен быть числом")
     try:
-        return float(value)
+        number = float(value)
     except (TypeError, ValueError) as error:
         raise ValueError(f"{name} должен быть числом") from error
+    if not isfinite(number):
+        raise ValueError(f"{name} должен быть конечным числом")
+    return number

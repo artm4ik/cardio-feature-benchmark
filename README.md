@@ -1,76 +1,66 @@
 # cardio-feature-benchmark
 
-## Streamlit-интерфейс сравнения
+Воспроизводимый бенчмарк методов оценки важности признаков на кардиологических данных. Streamlit показывает ROC-AUC, коэффициент Спирмена, таблицу и график двух рейтингов. CSV скачивается из сохранённого прогона.
 
-Светлый интерфейс для сравнения рейтингов важности признаков MDI и Permutation Importance. Экран показывает ROC-AUC, коэффициент Спирмена, два ранга рядом, разницу рангов и график. Результат текущего запуска можно скачать в CSV без повторного обучения.
+## Данные
 
-### Требования и установка
+Используем [Heart Disease, UCI](https://archive.ics.uci.edu/dataset/45/heart+disease), подвыборку Cleveland (`processed.cleveland.data`). Основной исследователь Cleveland — Robert Detrano, M.D., Ph.D. Ссылка для цитирования датасета [10.24432/C52P](https://doi.org/10.24432/C52P).
 
-Проект рассчитан на Python 3.12.
+Файл содержит 303 наблюдения и 13 исходных признаков. В исходной метке `num` значение `0` оставляем как `0`, значения 1–4 объединяем в класс `1`. В `ca` есть четыре пропуска, в `thal` — два. Загрузчик сохраняет строки с пропусками, а значения для заполнения рассчитывает пайплайн по обучающей выборке.
+
+| Тип для пайплайна | Колонки |
+| --- | --- |
+| Числовые | `age`, `trestbps`, `chol`, `thalach`, `oldpeak`, `ca` |
+| Категориальные | `sex`, `cp`, `fbs`, `restecg`, `exang`, `slope`, `thal` |
+
+`ca` — число крупных сосудов, окрашенных при флюороскопии (от 0 до 3 по словарю UCI). В прототипе используем его как числовой счётчик. Исходный CSV исключён из Git. Его SHA-256 — `a74b7efa387bc9d108d7d0115d831fe9b414b29ae7124f331b622b4efa0427c8`.
+
+## Установка и запуск
+
+Из корня репозитория с Python 3.12:
 
 ```bash
-python -m venv .venv
-python -m pip install -r requirements.txt
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+mkdir -p data
+curl -fL https://archive.ics.uci.edu/ml/machine-learning-databases/heart-disease/processed.cleveland.data -o data/processed.cleveland.data
+.venv/bin/python -m cardio_benchmark.data
+.venv/bin/python -m streamlit run app.py
 ```
 
-PowerShell без активации окружения:
+PowerShell:
 
 ```powershell
+py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-```
-
-### Запуск
-
-Из корня репозитория:
-
-```bash
-python -m streamlit run app.py
-```
-
-В PowerShell:
-
-```powershell
+New-Item -ItemType Directory -Force data | Out-Null
+curl.exe --fail --location --output data/processed.cleveland.data https://archive.ics.uci.edu/ml/machine-learning-databases/heart-disease/processed.cleveland.data
+.\.venv\Scripts\python.exe -m cardio_benchmark.data
 .\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-До появления командного модуля `src/cardio_benchmark/benchmark.py` интерфейс работает в явно отмеченном режиме «Учебный пример» на трёх признаках. После интеграции приложение автоматически импортирует `run_benchmark(config)`.
+В сводке загрузчика ожидаются 303 строки, 13 признаков, 164 строки класса 0 и 139 строк класса 1.
 
-### Контракт `run_benchmark`
+## Сценарий проверки
 
-Функция получает конфигурацию со значениями `seed`, `test_size`, `n_repeats`, `metric` и возвращает словарь:
+1. Убедитесь, что в боковой панели указан Cleveland. Оставьте seed 42, отложенную долю 0.2 и 10 перестановок.
+2. Нажмите «Запустить сравнение». Проверьте ROC-AUC, Спирмена, таблицу из 13 строк и график с двумя методами.
+3. Скачайте CSV дважды. В обоих файлах должны быть одни и те же 26 строк в формате `method,feature,importance,rank`. Номер запуска на экране остаётся прежним.
 
-```python
-{
-    "roc_auc": 0.864,
-    "spearman": 0.5,  # либо None
-    "config": {
-        "seed": 42,
-        "test_size": 0.2,
-        "n_repeats": 10,
-        "metric": "roc_auc",
-    },
-    "rankings": [
-        {"method": "mdi", "feature": "thalach", "importance": 0.42, "rank": 1.0},
-        {"method": "permutation", "feature": "thalach", "importance": 0.14, "rank": 2.0},
-    ],
-}
-```
-
-Оба метода должны содержать одинаковый набор исходных признаков. Ранг 1 означает самую высокую важность; равные оценки могут иметь дробный средний ранг. На экране длинный `rankings` преобразуется в широкую таблицу, а скачиваемый CSV сохраняет исходные колонки `method,feature,importance,rank`.
-
-### Сценарий проверки и живого демо
-
-1. Открыть сайт и проверить, какой источник данных указан в боковой панели.
-2. Оставить seed 42, отложенную долю 0.2 и 10 перестановок.
-3. Нажать «Запустить сравнение» и дождаться сообщения об успешном завершении.
-4. Сравнить ROC-AUC, Спирмена, таблицу и график двух методов. Ранг 1 должен быть подписан как самый высокий.
-5. Скачать CSV и проверить колонки `method,feature,importance,rank`.
-6. Повторно скачать CSV: новый расчёт запускаться не должен.
-
-Автоматическая проверка:
+Автоматические тесты запускаются из корня репозитория тем же Python, которым установили зависимости.
 
 ```bash
-python -m unittest discover -s tests -v
+python -m pip install pytest
+python -m pytest -q
 ```
 
-Для финальной репетиции сценарий нужно повторить после подключения общего API на реальном Cleveland и попросить другого участника пройти его без подсказок.
+## API общего прогона
+
+```python
+from cardio_benchmark.benchmark import BenchmarkConfig, run_benchmark
+
+result = run_benchmark(BenchmarkConfig(seed=42, test_size=0.2, n_repeats=10))
+result.rankings.to_csv("feature_rankings.csv", index=False)
+```
+
+`BenchmarkConfig` также принимает `data_path`. `BenchmarkResult` содержит `rankings` (DataFrame), `roc_auc`, `spearman` и `config`. Оба метода используют один обученный пайплайн. Ранг 1 означает самую высокую важность, равные оценки получают среднее место. Если ранги хотя бы одного метода одинаковы, `spearman` возвращается как `None`.

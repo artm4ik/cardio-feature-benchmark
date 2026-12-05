@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import importlib
 from collections.abc import Callable, Mapping
+from dataclasses import asdict
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -18,14 +19,31 @@ st.set_page_config(page_title="Cardio Feature Lab", page_icon="♡", layout="wid
 
 def load_runner() -> tuple[Callable[[Mapping[str, Any]], Mapping[str, Any]], bool]:
     """Use the team benchmark API when present, otherwise the labelled demo."""
-    for module_name in ("src.cardio_benchmark.benchmark", "cardio_benchmark.benchmark", "benchmark"):
-        try:
-            module = importlib.import_module(module_name)
-            runner = getattr(module, "run_benchmark")
-            return runner, False
-        except (ImportError, AttributeError):
-            continue
-    return lambda config: {**demo_result(), "config": dict(config)}, True
+    try:
+        from cardio_benchmark.benchmark import BenchmarkConfig, run_benchmark
+    except ModuleNotFoundError as error:
+        if error.name not in {"cardio_benchmark", "cardio_benchmark.benchmark"}:
+            raise
+        if (Path(__file__).parent / "src/cardio_benchmark/benchmark.py").is_file():
+            raise ImportError("Установите зависимости командой python -m pip install -r requirements.txt.") from error
+        return lambda config: {**demo_result(), "config": dict(config)}, True
+
+    def run(config: Mapping[str, Any]) -> Mapping[str, Any]:
+        result = run_benchmark(
+            BenchmarkConfig(
+                seed=config["seed"],
+                test_size=config["test_size"],
+                n_repeats=config["n_repeats"],
+            )
+        )
+        return {
+            "roc_auc": result.roc_auc,
+            "spearman": result.spearman,
+            "rankings": result.rankings.to_dict(orient="records"),
+            "config": asdict(result.config),
+        }
+
+    return run, False
 
 
 def rankings_frame(view: BenchmarkView) -> pd.DataFrame:
@@ -116,9 +134,15 @@ def main() -> None:
         unsafe_allow_html=True,
     )
 
+    try:
+        runner, is_demo = load_runner()
+    except ImportError as error:
+        st.error(f"Не удалось подключить модуль сравнения: {error}")
+        return
+
     with st.sidebar:
         st.subheader("Источник данных")
-        if load_runner()[1]:
+        if is_demo:
             st.info("Встроенный учебный пример: 3 признака")
             st.caption("Загружать файл не нужно. После подключения командного API здесь автоматически будет использоваться Cleveland.")
         else:
@@ -132,7 +156,6 @@ def main() -> None:
         st.caption("Метрика модели: ROC‑AUC")
         run_clicked = st.button("Запустить сравнение", type="primary", width="stretch")
 
-    runner, is_demo = load_runner()
     if is_demo:
         st.markdown('<span class="mode-pill">Учебный пример · 3 признака</span>', unsafe_allow_html=True)
 
@@ -150,7 +173,9 @@ def main() -> None:
 
     view: BenchmarkView | None = st.session_state.get("benchmark_view")
     if view is None:
-        st.info("Данные уже встроены в учебный пример. Настройте параметры слева и нажмите «Запустить сравнение».")
+        if not run_clicked:
+            source = "Учебный пример готов." if is_demo else "Для сравнения будет использован Cleveland."
+            st.info(f"{source} Настройте параметры слева и нажмите «Запустить сравнение».")
         return
 
     if st.session_state.pop("just_completed", False):
@@ -178,7 +203,7 @@ def main() -> None:
     chart_col, download_col = st.columns([2.2, 1])
     with chart_col:
         st.subheader("Как расходятся ранги")
-        st.plotly_chart(rank_chart(table), width="stretch", config={"displayModeBar": False})
+        st.plotly_chart(rank_chart(table), config={"displayModeBar": False})
     with download_col:
         st.subheader("Результат запуска")
         config = st.session_state.get("benchmark_config", {})
@@ -188,7 +213,10 @@ def main() -> None:
         st.write(f"Перестановок: **{config.get('n_repeats', 10)}**")
         rankings = pd.DataFrame([row.__dict__ for row in view.rankings])
         csv = rankings[["method", "feature", "importance", "rank"]].to_csv(index=False).encode("utf-8-sig")
-        st.download_button("Скачать CSV", csv, "feature_rankings.csv", "text/csv", width="stretch")
+        st.download_button(
+            "Скачать CSV", csv, "feature_rankings.csv", "text/csv",
+            width="stretch", on_click="ignore",
+        )
         st.caption("Скачивание использует сохранённый результат и не запускает обучение повторно.")
 
 
