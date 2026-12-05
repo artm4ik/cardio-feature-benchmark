@@ -22,6 +22,18 @@ class NormalizeResultTests(unittest.TestCase):
         result["spearman"] = None
         self.assertIsNone(normalize_result(result).spearman)
 
+    def test_rejects_duplicate_method_feature_pair(self):
+        result = demo_result()
+        result["rankings"].append(result["rankings"][0])
+        with self.assertRaisesRegex(ValueError, "Повтор признака"):
+            normalize_result(result)
+
+    def test_rejects_nonfinite_rank(self):
+        result = demo_result()
+        result["rankings"][0]["rank"] = float("nan")
+        with self.assertRaisesRegex(ValueError, "конечным числом"):
+            normalize_result(result)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,72 @@
+from io import BytesIO
+from pathlib import Path
+from unittest.mock import Mock
+
+import numpy as np
+import pandas as pd
+import streamlit as st
+from streamlit.testing.v1 import AppTest
+
+from cardio_benchmark import benchmark
+from cardio_benchmark.data import DEFAULT_DATA_PATH, EXPECTED_ROWS, FEATURES, TARGET
+
+APP = Path(__file__).resolve().parents[1] / "app.py"
+
+
+def test_streamlit_live_run_exports_the_saved_rankings(tmp_path, monkeypatch):
+    rows = np.arange(EXPECTED_ROWS)
+    sample = pd.DataFrame(
+        {name: (rows // index) % (index + 2) for index, name in enumerate(FEATURES, 1)}
+    )
+    sample[TARGET] = (rows % 4 >= 2).astype(int)
+    monkeypatch.chdir(tmp_path)
+    DEFAULT_DATA_PATH.parent.mkdir()
+    sample.to_csv(DEFAULT_DATA_PATH, index=False, header=False)
+    runs = []
+    real_runner = benchmark.run_benchmark
+
+    def record_run(config):
+        result = real_runner(config)
+        runs.append(result)
+        return result
+
+    download = Mock(wraps=st.download_button)
+    monkeypatch.setattr(benchmark, "run_benchmark", record_run)
+    monkeypatch.setattr(st, "download_button", download)
+
+    app = AppTest.from_file(str(APP)).run()
+    app.number_input[0].set_value(7)
+    app.slider[0].set_value(0.25)
+    app.slider[1].set_value(15)
+    app.button[0].click().run()
+
+    assert not app.exception
+    assert not app.error
+    assert len(runs) == 1
+    result = runs[0]
+    assert (result.config.seed, result.config.test_size, result.config.n_repeats) == (7, 0.25, 15)
+    assert [metric.value for metric in app.metric] == [
+        f"{result.roc_auc:.3f}", f"{result.spearman:.3f}", "13",
+    ]
+    assert len(app.dataframe[0].value) == 13
+    assert len(app.get("plotly_chart")) == 1
+    csv = download.call_args.args[1]
+    actual = pd.read_csv(BytesIO(csv))
+    pd.testing.assert_frame_equal(actual, result.rankings, check_dtype=False)
+    assert download.call_args.kwargs["on_click"] == "ignore"
+
+    app.run()
+    assert not app.exception
+    assert len(runs) == 1
+    assert download.call_args.args[1] == csv
+
+
+def test_streamlit_explains_missing_cleveland(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    app = AppTest.from_file(str(APP)).run()
+    app.button[0].click().run()
+
+    assert not app.exception
+    assert len(app.error) == 1
+    assert "Не найден файл Cleveland" in app.error[0].value
+    assert not app.metric
