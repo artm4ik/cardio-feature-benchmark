@@ -9,3 +9,11 @@ __pycache__/
 *.pyc
 *.egg-info/
 .DS_Store
+
+/.feedback/
+
+/data/*
+!/data/.gitignore
+/uploads/
+.env
+.env.*

@@ -1,3 +1,5 @@
+import hashlib
+from cardio_benchmark import data as source_data
 from copy import deepcopy
 from pathlib import Path
 from io import BytesIO
@@ -33,16 +35,18 @@ def test_live_ui_preserves_four_methods_on_export(tmp_path, monkeypatch):
     frame = pd.DataFrame({name: (rows // i) % (i + 2) for i, name in enumerate(FEATURES, 1)})
     frame[TARGET] = (rows % 4 >= 2).astype(int)
     frame.to_csv("data/processed.cleveland.data", header=False, index=False)
+    digest = hashlib.sha256(source_data.DEFAULT_DATA_PATH.read_bytes()).hexdigest()
+    monkeypatch.setattr(source_data, "CLEVELAND_SHA", digest)
     download = Mock(wraps=st.download_button)
     monkeypatch.setattr(st, "download_button", download)
     app = AppTest.from_file(str(root / "app.py"), default_timeout=60).run()
-    app.checkbox[0].check()
-    app.button[0].click().run()
+    app.checkbox(key="run_shap").check()
+    app.button(key="start_run").click().run()
     assert not app.exception
     assert not app.error
     saved_csv = download.call_args.args[1]
     csv = pd.read_csv(BytesIO(saved_csv))
     assert csv.groupby("method").size().to_dict() == {"mdi": 13, "mdi_oob": 13, "permutation": 13, "shap": 13}
-    assert "Ранг SHAP" in app.dataframe[0].value.columns
+    assert "SHAP" in app.dataframe[0].value.columns
     app.run()
     assert download.call_args.args[1] == saved_csv
